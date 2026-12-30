@@ -18,7 +18,43 @@
 <body>
   <main class="app" aria-label="麻雀得点計算機">
     <header class="top"><p class="eyebrow">RIICHI MAHJONG · SCORE</p><h1>麻雀 得点計算</h1><p>符と翻を選ぶと、ロン・ツモの点数を表示します。</p></header>
-    <section class="content">
+    <nav class="tabs">
+  <button id="guided" aria-pressed="true">面子・役から計算</button>
+  <button id="manual" aria-pressed="false">符・翻を直接入力</button>
+</nav>
+<section id="guide">
+  <div class="actions"><button id="backStep">戻る</button><button id="resetHand">クリア</button></div>
+  <div id="inputs"></div>
+  <p id="details"></p>
+  <div id="payments" aria-live="polite"></div>
+</section>
+<style>
+.tabs,#guide{padding:14px 5%}
+.tabs,.actions,.choices,.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tabs{background:#edf4ef}
+.tabs button{flex:1}
+.tabs button,#guide button,#guide select{font:inherit;font-size:14px;background:white;border:1px solid #cadbd2;border-radius:9px;padding:9px 10px;color:#174737;min-height:42px}
+.tabs [aria-pressed=true],#guide [aria-pressed=true]{color:white;background:#176b52;border-color:#176b52}
+#guide button:disabled{opacity:.45}
+.actions{float:right}
+#guide h2{font-size:15px;margin:16px 0 9px;clear:both}
+#guide p{color:#52695f;font-size:13px;line-height:1.6;margin:8px 0}
+.row{margin:6px 0}
+.row select{flex:1;min-width:0}
+.row span{font-size:13px}
+#payments{position:sticky;bottom:0;background:#103f34;color:white;border-radius:14px;padding:10px 4px;margin:12px 0;box-shadow:0 3px 16px #1233}
+#guide{overflow:visible}
+body:has(#guided[aria-pressed=true]) .app{overflow:visible;border-radius:22px}
+.top{border-radius:21px 21px 0 0}
+#guide table{width:100%;text-align:center;font-size:14px;border-collapse:collapse}
+#guide td,#guide th{padding:6px 2px}
+#guide td{font-weight:700;font-size:clamp(14px,4vw,19px);border-top:1px solid #ffffff30}
+#guide small{font-weight:400;color:#d0e6db;display:block;font-size:12px}
+#guide select{max-width:100%}
+[hidden]{display:none!important}
+@media(max-width:480px){#guide,.tabs{padding:12px 10px}.tabs button,#guide button,#guide select{padding:8px 7px;font-size:13px}.actions{float:none;justify-content:end;margin-bottom:7px}}
+</style>
+<section class="content" hidden>
       <div class="toolbar" aria-label="役と設定">
         <button id="dealer" type="button" aria-pressed="false">親番</button>
         <button id="pinfu" type="button" aria-pressed="false">平和</button>
@@ -116,6 +152,187 @@
   $('undo').addEventListener('click', () => { if(history.length){ state=history.pop(); render(); $('announcement').textContent='直前の操作を戻しました'; } });
   $('clear').addEventListener('click', () => change(() => state={...initial}, 'すべてクリアしました'));
   render();
+
+  const startHand = {
+    mode:0, melds:[0,0,0,0], head:0, wait:0, finish:0,
+    roles:[], dragons:0, dora:0, honba:0, extra:0
+  };
+  let hand = structuredClone(startHand);
+  const steps = [];
+  const types = ['順子','暗刻','明刻','暗槓','明槓'];
+  const tiles = ['2〜8牌','一九字牌'];
+  const options = ['順子', ...types.slice(1).flatMap(type => tiles.map(tile => type+'・'+tile))];
+  const meldFu = [0,4,8,2,4,16,32,8,16];
+  const isOpen = m => [3,4,7,8].includes(m);
+  const roles = [
+    ['リーチ',1,0],['ダブルリーチ',2,0],['一発',1,0],['タンヤオ',1,1],
+    ['一盃口',1,0],['二盃口',3,0],['三色同順',2,1],['一気通貫',2,1],
+    ['混全帯么九',2,1],['純全帯么九',3,2],['混一色',3,2],['清一色',6,5],
+    ['三色同刻',2,2],['混老頭',2,2],['小三元',2,2]
+  ];
+  function choices(key, labels, selected) {
+    return '<div class="choices">'+labels.map((label,i) =>
+      '<button data-key="'+key+'" data-value="'+i+'" aria-pressed="'+(selected===i)+'">'+label+'</button>'
+    ).join('')+'</div>';
+  }
+  function selectBox(key,label,labels,value) {
+    return '<label class="row"><span>'+label+'</span><select data-key="'+key+'">'+
+      labels.map((option,i) => '<option '+(i===value?'selected':'')+'>'+option+'</option>').join('')+
+      '</select></label>';
+  }
+  function countBox(key,label,max) {
+    return selectBox(key,label,Array.from({length:max+1},(_,i)=>i),hand[key]);
+  }
+  function shape() {
+    const seven = hand.mode===2;
+    const closed = hand.mode!==1;
+    const pairWait = !seven && hand.wait===3;
+    const fixed = seven ? [] : hand.melds.slice(0,pairWait?3:4);
+    const sequences = fixed.filter(m=>!m).length;
+    const pinfu = closed && sequences===4 && !hand.head && !hand.wait;
+    const terminal = fixed.some(m=>m && m%2===0) || (pairWait && hand.finish===1);
+    const honors = fixed.filter(m=>m && m%2===0).length + Number(pairWait && hand.finish===1);
+    return {seven,closed,pairWait,fixed,sequences,pinfu,terminal,honors,
+      valid:(closed || sequences>0 || fixed.some(isOpen))};
+  }
+  function available(name,s) {
+    if (name==='一発') return hand.roles.some(r=>r.includes('リーチ'));
+    if (name==='タンヤオ') return !s.terminal && !hand.head;
+    if (name==='一盃口') return s.sequences>=2;
+    if (name==='二盃口') return s.sequences===4;
+    if (['一気通貫','三色同順'].includes(name)) return s.sequences>=3;
+    if (name==='三色同刻') return !s.seven && s.sequences<=1;
+    if (name==='混老頭') return s.seven || s.honors===4;
+    if (name==='小三元') return s.honors>=2 && hand.head===1 && hand.dragons>=2;
+    if (name.includes('帯么九')) return s.sequences>0 && s.honors===4-s.sequences && (name!=='純全帯么九'||(!hand.head&&!hand.dragons));
+    if (name==='清一色') return !hand.head && !hand.dragons;
+    return true;
+  }
+  function scoreHand(tsumo,s,active) {
+    const melds = [...s.fixed];
+    if (s.pairWait) melds.push((tsumo?1:3)+hand.finish);
+    const concealed = melds.filter(m=>[1,2,5,6].includes(m)).length;
+    const kans = melds.filter(m=>m>=5).length;
+    const yakuman = [];
+    if (concealed===4) yakuman.push('四暗刻');
+    if (kans===4) yakuman.push('四槓子');
+    const parts = [];
+    function add(name,value) { if(value) parts.push([name,value]); }
+    if (s.seven) add('七対子',2);
+    if (s.pinfu) add('平和',1);
+    if (s.closed && tsumo) add('門前ツモ',1);
+    if (melds.length && !s.sequences) add('対々和',2);
+    if (concealed===3) add('三暗刻',2);
+    if (kans===3) add('三槓子',2);
+    for (const [name,value] of active) add(name,value);
+    add('役牌',hand.dragons);
+    add('その他',hand.extra);
+    const legal = parts.length>0 || yakuman.length>0;
+    add('ドラ',hand.dora);
+    const han = parts.reduce((sum,p)=>sum+p[1],0);
+    const group = melds.reduce((sum,m)=>sum+meldFu[m],0);
+    const wait = [1,2,4].includes(hand.wait)?2:0;
+    const win = tsumo ? (s.pinfu?0:2) : (s.closed?10:0);
+    const raw = 20+win+group+hand.head*2+wait;
+    const fu = s.seven?25:Math.max(s.pinfu?20:30,Math.ceil(raw/10)*10);
+    const base = yakuman.length ? 8000*yakuman.length : limitBase(fu,han);
+    const pay = factor => fmt(ceil100(base*factor)+hand.honba*(tsumo?100:300));
+    const label = yakuman.length ? yakuman.join('・') : fu+'符 '+han+'翻';
+    const info = s.seven ? '七対子 25符' :
+      '基本20＋面子'+group+'＋雀頭'+hand.head*2+'＋待ち'+wait+'＋和了'+win+' → '+fu+'符';
+    const breakdown = yakuman.length ? label : parts.map(([n,v])=>n+v+'翻').join('・');
+    return {legal,label,pay,info,breakdown};
+  }
+
+  function drawHand() {
+    const s = shape();
+    hand.dragons = Math.min(hand.dragons,s.honors+Number(s.honors>0),5);
+    const availableRoles = roles.map(([name,closed,open])=>[name,s.closed?closed:open])
+      .filter(([name,value])=>value && available(name,s));
+    const active = availableRoles.filter(([name])=>hand.roles.includes(name));
+    hand.roles = active.map(([name])=>name);
+    let html = choices('mode',['門前','鳴き','七対子'],hand.mode);
+    if (!s.seven) {
+      html += '<h2>面子</h2><p>チーは「鳴き」＋「順子」。暗槓は門前のままです。</p>';
+      s.fixed.forEach((m,i)=>{html+=selectBox('meld'+i,'面子 '+(i+1),options,m);});
+      if (s.pairWait) html+=selectBox('finish','和了する刻子',tiles,hand.finish)+
+        '<p>4面子目はロンで明刻、ツモで暗刻として計算します。</p>';
+      html+='<h2>雀頭</h2>'+choices('head',['数牌・オタ風','役牌','連風牌'],hand.head);
+      html+='<h2>待ち</h2>'+choices('wait',['両面','嵌張','辺張','双碰','単騎'],hand.wait);
+      html+='<p>双碰を選ぶと面子4が「和了する刻子」に切り替わります。</p>';
+    }
+    html+='<h2>役を追加</h2><p>平和・門前ツモ・七対子・対々和・三暗刻・三槓子は自動判定。ほかの役は成立したものを選択してください。</p>';
+    html+='<div class="choices">'+availableRoles.map(([name,value])=>
+      '<button data-key="role" data-name="'+name+'" aria-pressed="'+hand.roles.includes(name)+'">'+name+' '+value+'翻</button>'
+    ).join('')+'</div>';
+    if (s.honors) html+=countBox('dragons','役牌の組数（連風刻は2組分）',Math.min(5,s.honors+1));
+    html+=countBox('extra','その他の役（追加翻）',13)+countBox('dora','ドラ・赤・裏の合計',40)+countBox('honba','本場',99);
+    $('inputs').innerHTML=html;
+    $('backStep').disabled=!steps.length;
+    if (!s.seven && !s.sequences && hand.wait<3) {
+      $('payments').textContent='順子がないため、双碰または単騎を選んでください。';
+      $('details').textContent='';
+      return;
+    }
+    if (!s.valid) {
+      $('payments').textContent='鳴きの場合は明刻・明槓を選ぶか、門前に変更してください。';
+      $('details').textContent='';
+      return;
+    }
+    const ron=scoreHand(false,s,active);
+    const draw=scoreHand(true,s,active);
+    const heading = (name,result)=>'<th>'+name+'<small>'+(result.legal?result.label:'役なし')+'</small></th>';
+    const cell = (result,content)=>'<td>'+(result.legal?content:'—')+'</td>';
+    $('payments').innerHTML='<table><tr><th>和了者</th>'+heading('ロン',ron)+heading('ツモ',draw)+'</tr>'+
+      '<tr><th>親</th>'+cell(ron,ron.pay(6))+cell(draw,draw.pay(2)+' 各家')+'</tr>'+
+      '<tr><th>子</th>'+cell(ron,ron.pay(4))+cell(draw,draw.pay(1)+' / '+draw.pay(2)+'<small>子払い / 親払い</small>')+'</tr></table>';
+    $('details').innerHTML=[['ロン',ron],['ツモ',draw]].map(([name,r])=>
+      '<b>'+name+'</b>　'+(r.breakdown||'役なし')+'<br>'+r.info
+    ).join('<br>');
+  }
+  function updateHand(target) {
+    const key=target.dataset.key;
+    if (!key) return;
+    steps.push(structuredClone(hand));
+    if (steps.length>100) steps.shift();
+    const value=target.tagName==='SELECT'?target.selectedIndex:Number(target.dataset.value);
+    if (key==='role') {
+      const name=target.dataset.name;
+      const groups=[['リーチ','ダブルリーチ'],['一盃口','二盃口'],['混一色','清一色'],
+        ['タンヤオ','混老頭','混全帯么九','純全帯么九'],['三色同順','一気通貫']];
+      const selected=hand.roles.includes(name);
+      hand.roles=hand.roles.filter(r=>r!==name && !groups.some(g=>g.includes(name)&&g.includes(r)));
+      if (!selected) hand.roles.push(name);
+    } else if (key.startsWith('meld')) {
+      hand.melds[Number(key.slice(4))]=value;
+      if (isOpen(value)) hand.mode=1;
+    } else {
+      if (key==='mode' && value===0) hand.melds=hand.melds.map(m=>isOpen(m)?m-2:m);
+      if (key==='mode' && (value===2 || hand.mode===2)) {
+        hand={...structuredClone(startHand),honba:hand.honba,dora:hand.dora};
+      }
+      if (key==='wait' && value===3 && hand.melds[3]) hand.finish=Number(hand.melds[3]%2===0);
+      hand[key]=value;
+    }
+    drawHand();
+  }
+  $('inputs').onclick=e=>{if(e.target.tagName==='BUTTON') updateHand(e.target);};
+  $('inputs').onchange=e=>updateHand(e.target);
+  $('backStep').onclick=()=>{if(steps.length) hand=steps.pop();drawHand();};
+  $('resetHand').onclick=()=>{steps.push(hand);hand=structuredClone(startHand);drawHand();};
+  function switchMode(guided) {
+    $('guided').setAttribute('aria-pressed',guided);
+    $('manual').setAttribute('aria-pressed',!guided);
+    $('guide').hidden=!guided;
+    document.querySelector('.content').hidden=guided;
+    document.querySelector('.top p:last-child').textContent=guided?
+      '面子と待ちを選んで、親・子の支払い点を比較':'符と翻を選ぶと、ロン・ツモの点数を表示します。';
+  }
+  $('guided').onclick=()=>switchMode(true);
+  $('manual').onclick=()=>switchMode(false);
+  switchMode(true);
+  drawHand();
+
 })();
 </script>
 </body>
